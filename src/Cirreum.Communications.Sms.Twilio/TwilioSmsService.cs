@@ -115,9 +115,11 @@ internal class TwilioSmsService(
 			throw new ArgumentException("Phone number list cannot be empty", nameof(phoneNumbers));
 		}
 
-		// Default to configuration if not provided
-		from ??= settings.From;
-		serviceId ??= settings.ServiceId;
+		// Use the configured sender only when the caller names none
+		if (string.IsNullOrWhiteSpace(from) && string.IsNullOrWhiteSpace(serviceId)) {
+			from = settings.From;
+			serviceId = settings.ServiceId;
+		}
 
 		// Validate that we have either a from number or service ID
 		if (string.IsNullOrWhiteSpace(from) && string.IsNullOrWhiteSpace(serviceId)) {

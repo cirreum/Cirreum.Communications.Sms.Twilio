@@ -17,11 +17,11 @@ public class TwilioSmsInstanceSettings :
 	/// </summary>
 	public string AuthToken { get; set; } = "";
 	/// <summary>
-	/// The optional service id used to send an Sms message (takes priority over the <see cref="From"/> value).
+	/// The optional messaging service used when the caller names no sender (takes priority over the <see cref="From"/> value).
 	/// </summary>
 	public string ServiceId { get; set; } = "";
 	/// <summary>
-	/// The optional From phone number used to send an Sms message (is ignored if <see cref="ServiceId"/> has a value).
+	/// The optional From phone number used when the caller names no sender (is ignored if <see cref="ServiceId"/> has a value).
 	/// </summary>
 	public string From { get; set; } = "";
 	/// <summary>

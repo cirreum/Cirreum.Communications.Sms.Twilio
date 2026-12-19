@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `SendBulkAsync` sends from the `from` number the caller passes. It used the configured `ServiceId` instead
+  when there was one. The configured sender is now used only when the caller passes neither `from` nor
+  `serviceId`; a configured `ServiceId` still takes priority over a configured `From`.
+
 ## [1.0.40] - 2026-12-14
 
 ### Updated

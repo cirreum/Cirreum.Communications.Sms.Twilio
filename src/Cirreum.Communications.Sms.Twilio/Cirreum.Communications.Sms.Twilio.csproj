@@ -14,6 +14,11 @@
 		<PackageReference Include="Cirreum.Startup" Version="1.0.128" />
 	</ItemGroup>
 
+	<!-- InternalsVisibleTo: Local Development Only -->
+	<ItemGroup Label="InternalsVisibleTo" Condition="'$(IsLocalBuild)' == 'true'">
+		<InternalsVisibleTo Include="$(AssemblyName).Tests" />
+	</ItemGroup>
+
 	<ItemGroup>
 		<Using Include="Twilio" />
 		<Using Include="Twilio.Types" />

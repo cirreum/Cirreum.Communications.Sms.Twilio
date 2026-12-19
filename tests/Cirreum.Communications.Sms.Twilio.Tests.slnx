@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <File Path="../src/Directory.Build.props" />
+    <Project Path="../src/Cirreum.Communications.Sms.Twilio/Cirreum.Communications.Sms.Twilio.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <File Path="Directory.Build.props" />
+    <Project Path="Cirreum.Communications.Sms.Twilio.Tests/Cirreum.Communications.Sms.Twilio.Tests.csproj" />
+  </Folder>
+</Solution>
