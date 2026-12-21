@@ -5,7 +5,6 @@ using Cirreum.Communications.Sms.Extensions;
 using Cirreum.Communications.Sms.Health;
 using Cirreum.Providers;
 using Cirreum.ServiceProvider;
-using Cirreum.ServiceProvider.Configuration;
 using Cirreum.ServiceProvider.Health;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,35 +40,14 @@ public sealed class TwilioSmsRegistrar() :
 			string.IsNullOrWhiteSpace(settings.From)) {
 			throw new InvalidOperationException("Twilio ServiceId or From is required");
 		}
-	}
-
-	/// <inheritdoc/>
-	public override void Register(TwilioSmsSettings providerSettings, IServiceCollection services, IConfiguration configuration) {
-
-		//
-		// Perform normal registration process first
-		//
-		base.Register(providerSettings, services, configuration);
-
-		// Then get the 'default' or first configured instance
-		var primaryInstance = GetDefaultOrFirstInstance(providerSettings);
-		if (primaryInstance == null) {
-			return;
+		// A health check that sends a real message must not run on every health request.
+		if (settings.HealthChecks
+			&& settings.HealthOptions is { TestSending: true } health
+			&& (health.CachedResultTimeout is null || health.CachedResultTimeout.Value <= TimeSpan.Zero)) {
+			throw new InvalidOperationException(
+				$"The Twilio health check of instance '{settings.Name}' sends a real message ('TestSending'), so it needs a " +
+				"'CachedResultTimeout'. Without one, every health request sends a text.");
 		}
-
-		// Init the Singleton Client
-		TwilioClient.Init(primaryInstance.AccountSid, primaryInstance.AuthToken);
-
-		// Set region if provided
-		if (!string.IsNullOrWhiteSpace(primaryInstance.Region)) {
-			TwilioClient.SetRegion(primaryInstance.Region);
-		}
-
-		// Set edge if provided
-		if (!string.IsNullOrWhiteSpace(primaryInstance.Edge)) {
-			TwilioClient.SetEdge(primaryInstance.Edge);
-		}
-
 	}
 
 	/// <inheritdoc/>
@@ -86,15 +64,6 @@ public sealed class TwilioSmsRegistrar() :
 		string serviceKey,
 		TwilioSmsInstanceSettings settings) {
 		return serviceProvider.CreateTwilioSmsHealthCheck(serviceKey, settings);
-	}
-
-	private static TwilioSmsInstanceSettings? GetDefaultOrFirstInstance(TwilioSmsSettings providerSettings) {
-		if (providerSettings.Instances.Count == 0) {
-			return null;
-		}
-		return providerSettings.Instances
-			.FirstOrDefault(kvp => kvp.Key.Equals(ServiceProviderSettings.DefaultKey, StringComparison.OrdinalIgnoreCase))
-			.Value ?? providerSettings.Instances.First().Value;
 	}
 
 }

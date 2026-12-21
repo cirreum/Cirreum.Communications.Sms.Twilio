@@ -9,9 +9,9 @@
 	<ItemGroup>
 		<PackageReference Include="libphonenumber-csharp.extensions" Version="9.0.45" />
 		<PackageReference Include="Twilio" Version="8.3.0" />
-		<PackageReference Include="Cirreum.Communications.Sms" Version="1.0.109" />
-		<PackageReference Include="Cirreum.ServiceProvider" Version="1.1.6" />
-		<PackageReference Include="Cirreum.Startup" Version="1.0.128" />
+		<PackageReference Include="Cirreum.Communications.Sms" Version="2.0.0-preview.1" />
+		<PackageReference Include="Cirreum.ServiceProvider" Version="2.0.0-preview.1" />
+		<PackageReference Include="Cirreum.Startup" Version="2.0.0-preview.1" />
 	</ItemGroup>
 
 	<!-- InternalsVisibleTo: Local Development Only -->

@@ -7,11 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- Targets `net11.0` only. `net10.0` applications stay on 1.x. See [MIGRATION-v2.md](MIGRATION-v2.md).
+- On `Cirreum.Communications.Sms` 2.0, where `SmsOptions.ScheduledSendTime` is a `DateTimeOffset?`.
+- Each instance sends with its own Twilio client, built from its own account, region and edge. The package no
+  longer sets up Twilio's process-wide `TwilioClient`; an application that calls Twilio directly through it must
+  call `TwilioClient.Init` itself.
+- An instance whose health check sends a real message (`TestSending`) and has no `CachedResultTimeout` is refused
+  at startup. Every health request sent a text.
+
+### Changed
+
+- `SendBulkAsync` returns its results in the order of the numbers it was given.
+- `SendBulkAsync` with `validateOnly` needs no sender, since it sends nothing.
+- A cancelled `SendBulkAsync` throws `OperationCanceledException`. A number cut off by the cancellation was
+  recorded as a failed result.
+
 ### Fixed
+
+- A second instance sent with the first instance's account. Only the default, or first, instance's credentials
+  were used.
 
 - `SendBulkAsync` sends from the `from` number the caller passes. It used the configured `ServiceId` instead
   when there was one. The configured sender is now used only when the caller passes neither `from` nor
   `serviceId`; a configured `ServiceId` still takes priority over a configured `From`.
+- `SendBulkAsync` retries a number that Twilio rate-limits (429), up to `MaxRetries` times with a growing wait. The
+  retry never ran: the send it wrapped turned the error into a failed result first. `SendFromAsync` and
+  `SendViaServiceAsync` still return a failed result without retrying.
+- `ScheduledSendTime` is sent to Twilio in UTC, and the five-minute and 35-day checks use UTC. A local time's
+  clock time was sent as UTC, so west of UTC a message went out hours early or was refused as being in the past.
 
 ## [1.0.40] - 2026-12-14
 

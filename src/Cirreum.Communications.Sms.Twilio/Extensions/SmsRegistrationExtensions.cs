@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Twilio.Clients;
 
 internal static class SmsRegistrationExtensions {
 
@@ -35,9 +36,18 @@ internal static class SmsRegistrationExtensions {
 		var logger = serviceProvider.GetRequiredService<ILogger<TwilioSmsService>>();
 		return new TwilioSmsService(
 			settings,
+			CreateRestClient(settings),
 			logger);
 
 	}
+
+	// Each instance sends with its own account, region and edge.
+	private static TwilioRestClient CreateRestClient(TwilioSmsInstanceSettings settings) =>
+		new(
+			settings.AccountSid,
+			settings.AuthToken,
+			region: string.IsNullOrWhiteSpace(settings.Region) ? null : settings.Region,
+			edge: string.IsNullOrWhiteSpace(settings.Edge) ? null : settings.Edge);
 
 	public static TwilioSmsHealthCheck CreateTwilioSmsHealthCheck(
 		this IServiceProvider serviceProvider,

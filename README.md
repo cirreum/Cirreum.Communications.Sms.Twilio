@@ -79,7 +79,7 @@ Console.WriteLine($"Sent: {response.Sent}, Failed: {response.Failed}");
 
 ```csharp
 var options = new SmsOptions {
-    ScheduledSendTime = DateTime.UtcNow.AddHours(2),
+    ScheduledSendTime = DateTimeOffset.Now.AddHours(2),
     MediaUrls = [new Uri("https://example.com/image.png")],
     StatusCallbackUrl = new Uri("https://your-app.com/sms/status"),
     ValidityPeriod = TimeSpan.FromHours(4)
@@ -135,7 +135,7 @@ builder.Services.AddHealthChecks()
 
 // Configure health check options
 builder.AddTwilioSmsClient("default", settings, healthOptions => {
-    healthOptions.TestSending = false; // Set to true for production validation
+    healthOptions.TestSending = false; // true sends a real text; it then needs a CachedResultTimeout
     healthOptions.PhoneNumber = "+1234567890"; // Test phone number
     healthOptions.CachedResultTimeout = TimeSpan.FromHours(6);
 });

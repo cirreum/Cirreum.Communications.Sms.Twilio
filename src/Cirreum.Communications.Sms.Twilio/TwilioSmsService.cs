@@ -2,17 +2,24 @@
 
 using Cirreum.Communications.Sms.Configuration;
 using Microsoft.Extensions.Logging;
-using System.Collections.Concurrent;
+using Twilio.Clients;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 internal class TwilioSmsService(
 	TwilioSmsInstanceSettings settings,
+	ITwilioRestClient client,
 	ILogger<TwilioSmsService> logger
 ) : ISmsService {
 
 	private const string LogHeader = "Twilio SMS";
+
+	/// <summary>The client this instance sends with.</summary>
+	internal ITwilioRestClient Client => client;
+
+	/// <summary>Waits before a retry. Tests replace it so that they do not wait.</summary>
+	internal Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = Task.Delay;
 	private readonly PhoneNumbers.PhoneNumberUtil _phoneUtil = PhoneNumbers.PhoneNumberUtil.GetInstance();
 	private static readonly MessageResource.StatusEnum[] SuccessStatuses = [
 		MessageResource.StatusEnum.Queued,
@@ -34,26 +41,11 @@ internal class TwilioSmsService(
 		ArgumentException.ThrowIfNullOrWhiteSpace(to);
 		ArgumentException.ThrowIfNullOrWhiteSpace(message);
 
-		logger.LogSendingFromMessage(LogHeader, to, from, message.Length);
-
 		// Check for cancellation before expensive API call
 		cancellationToken.ThrowIfCancellationRequested();
 
 		try {
-
-			var createOptions = new CreateMessageOptions(new PhoneNumber(to)) {
-				From = new PhoneNumber(from),
-				Body = message
-			};
-
-			if (options != null) {
-				ApplySmsOptions(createOptions, options);
-			}
-
-			var result = await MessageResource.CreateAsync(createOptions);
-
-			return this.ProcessMessageResult(result, to, LogHeader);
-
+			return await this.CreateFromAsync(from, to, message, options);
 		} catch (Exception ex) {
 			logger.LogErrorSendingMessage(LogHeader, ex);
 			return new MessageResult(to, false, ErrorMessage: ex.Message);
@@ -71,31 +63,41 @@ internal class TwilioSmsService(
 		ArgumentException.ThrowIfNullOrWhiteSpace(to);
 		ArgumentException.ThrowIfNullOrWhiteSpace(message);
 
-		logger.LogSendingViaServiceMessage(LogHeader, to, serviceId, message.Length);
-
 		// Check for cancellation before expensive API call
 		cancellationToken.ThrowIfCancellationRequested();
 
 		try {
-
-			var createOptions = new CreateMessageOptions(new PhoneNumber(to)) {
-				MessagingServiceSid = serviceId,
-				Body = message
-			};
-
-			if (options != null) {
-				ApplySmsOptions(createOptions, options);
-			}
-
-			var result = await MessageResource.CreateAsync(createOptions);
-
-			return this.ProcessMessageResult(result, to, LogHeader);
-
+			return await this.CreateViaServiceAsync(serviceId, to, message, options);
 		} catch (Exception ex) {
 			logger.LogErrorSendingMessage(LogHeader, ex);
 			return new MessageResult(to, false, ErrorMessage: ex.Message);
 		}
 
+	}
+
+	// The calls to Twilio. They let Twilio's exceptions through, so that a bulk send can retry a rate limit.
+	private Task<MessageResult> CreateFromAsync(string from, string to, string message, SmsOptions? options) {
+		logger.LogSendingFromMessage(LogHeader, to, from, message.Length);
+		return this.CreateAsync(new CreateMessageOptions(new PhoneNumber(to)) {
+			From = new PhoneNumber(from),
+			Body = message
+		}, to, options);
+	}
+
+	private Task<MessageResult> CreateViaServiceAsync(string serviceId, string to, string message, SmsOptions? options) {
+		logger.LogSendingViaServiceMessage(LogHeader, to, serviceId, message.Length);
+		return this.CreateAsync(new CreateMessageOptions(new PhoneNumber(to)) {
+			MessagingServiceSid = serviceId,
+			Body = message
+		}, to, options);
+	}
+
+	private async Task<MessageResult> CreateAsync(CreateMessageOptions createOptions, string to, SmsOptions? options) {
+		if (options != null) {
+			ApplySmsOptions(createOptions, options);
+		}
+		var result = await MessageResource.CreateAsync(createOptions, client);
+		return this.ProcessMessageResult(result, to, LogHeader);
 	}
 
 	public async Task<MessageResponse> SendBulkAsync(
@@ -121,8 +123,8 @@ internal class TwilioSmsService(
 			serviceId = settings.ServiceId;
 		}
 
-		// Validate that we have either a from number or service ID
-		if (string.IsNullOrWhiteSpace(from) && string.IsNullOrWhiteSpace(serviceId)) {
+		// Validate that we have either a from number or service ID. Validate-only sends nothing, so it needs neither.
+		if (!validateOnly && string.IsNullOrWhiteSpace(from) && string.IsNullOrWhiteSpace(serviceId)) {
 			throw new InvalidOperationException(
 				"Either a 'from' phone number or messaging service ID must be provided");
 		}
@@ -132,35 +134,36 @@ internal class TwilioSmsService(
 			ValidateSmsOptions(options);
 		}
 
-		var results = new ConcurrentBag<MessageResult>();
+		// One slot per number, so the results come back in the order of the numbers.
+		var results = new MessageResult[numbers.Count];
 		var sent = 0;
 		var failed = 0;
 
 		// Process phone numbers in parallel for larger batches
 		// (adjust maxDegreeOfParallelism based on your needs and Twilio rate limits)
 		await Parallel.ForEachAsync(
-			numbers,
+			Enumerable.Range(0, numbers.Count),
 			new ParallelOptions {
 				MaxDegreeOfParallelism = settings.BulkOptions.MaxConcurrency,
 				CancellationToken = cancellationToken
 			},
-			async (phoneNumber, token) => {
+			async (index, token) => {
+				var phoneNumber = numbers[index];
 				try {
 					// Parse and validate the phone number
 					var parsedNumber = this.ParsePhoneNumber(phoneNumber, countryCode);
 					if (parsedNumber == null) {
-						var result = new MessageResult(
+						results[index] = new MessageResult(
 							phoneNumber,
 							false,
 							ErrorMessage: "Invalid phone number format");
-						results.Add(result);
 						Interlocked.Increment(ref failed);
 						return;
 					}
 
 					// If validate only, just count it as sent
 					if (validateOnly) {
-						results.Add(new MessageResult(parsedNumber, true));
+						results[index] = new MessageResult(parsedNumber, true);
 						Interlocked.Increment(ref sent);
 						return;
 					}
@@ -168,31 +171,32 @@ internal class TwilioSmsService(
 					// Send the message using either service ID or from number
 					var messageResult = !string.IsNullOrWhiteSpace(serviceId)
 						? await this.SendWithRetryAsync(
-							() => this.SendViaServiceAsync(serviceId, parsedNumber, message, options, token),
+							() => this.CreateViaServiceAsync(serviceId, parsedNumber, message, options),
 							target: parsedNumber,
 							maxRetries: settings.MaxRetries,
 							ct: token)
 						: await this.SendWithRetryAsync(
-							() => this.SendFromAsync(from!, parsedNumber, message, options, token),
+							() => this.CreateFromAsync(from!, parsedNumber, message, options),
 							target: parsedNumber,
 							maxRetries: settings.MaxRetries,
 							ct: token);
 
-					results.Add(messageResult);
+					results[index] = messageResult;
 					if (messageResult.Success) {
 						Interlocked.Increment(ref sent);
 					} else {
 						Interlocked.Increment(ref failed);
 					}
 
-				} catch (Exception ex) {
+				} catch (Exception ex) when (!token.IsCancellationRequested) {
+					// A cancellation is thrown to the caller, not recorded as a failed number.
 					logger.LogErrorProcessingPhoneNumber(ex, phoneNumber);
-					results.Add(new MessageResult(phoneNumber, false, ErrorMessage: ex.Message));
+					results[index] = new MessageResult(phoneNumber, false, ErrorMessage: ex.Message);
 					Interlocked.Increment(ref failed);
 				}
 			});
 
-		return new MessageResponse(sent, failed, [.. results]);
+		return new MessageResponse(sent, failed, results);
 	}
 
 
@@ -210,9 +214,9 @@ internal class TwilioSmsService(
 
 				logger.LogRateLimitRetry(target, (int)delay.TotalMilliseconds, attempt + 1, maxRetries, ex.Code, ex.Status);
 
-				await Task.Delay(delay, ct);
+				await this.Wait(delay, ct);
 				continue;
-			} catch (Exception ex) {
+			} catch (Exception ex) when (!ct.IsCancellationRequested) {
 				logger.LogNonRetryableError(ex, target);
 				return new MessageResult(target, false, ErrorMessage: ex.Message);
 			}
@@ -223,8 +227,9 @@ internal class TwilioSmsService(
 	private static void ApplySmsOptions(CreateMessageOptions createOptions, SmsOptions options) {
 
 		if (options.ScheduledSendTime.HasValue) {
-			ValidateSendTime(options.ScheduledSendTime.Value);
-			createOptions.SendAt = options.ScheduledSendTime.Value;
+			var sendAt = ToUtc(options.ScheduledSendTime.Value);
+			ValidateSendTime(sendAt);
+			createOptions.SendAt = sendAt;
 			createOptions.ScheduleType = MessageResource.ScheduleTypeEnum.Fixed;
 		}
 
@@ -247,7 +252,7 @@ internal class TwilioSmsService(
 	}
 	private static void ValidateSmsOptions(SmsOptions options) {
 		if (options.ScheduledSendTime.HasValue) {
-			ValidateSendTime(options.ScheduledSendTime.Value);
+			ValidateSendTime(ToUtc(options.ScheduledSendTime.Value));
 		}
 		if (options.MediaUrls?.Any() == true) {
 			ValidateMediaUrls(options.MediaUrls);
@@ -260,6 +265,9 @@ internal class TwilioSmsService(
 			ValidateValidityPeriod(totalSeconds);
 		}
 	}
+	// Twilio reads the time as UTC.
+	private static DateTime ToUtc(DateTimeOffset time) => time.UtcDateTime;
+
 	private static void ValidateSendTime(DateTime sendTime) {
 		var now = DateTime.UtcNow;
 		var minTime = now.AddSeconds(300); // 5 minutes minimum
