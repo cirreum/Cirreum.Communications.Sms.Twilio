@@ -2,7 +2,7 @@
 
 	<PropertyGroup>
 		<RootNamespace>Cirreum.Communications.Sms</RootNamespace>
-		<Description>An Sms Library for Twilio.</Description>
+		<Description>An SMS/Text library for Twilio.</Description>
 		<PackageTags>cirreum;communications;sms;twilio</PackageTags>
 	</PropertyGroup>
 
